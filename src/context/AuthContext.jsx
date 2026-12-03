@@ -2,6 +2,8 @@ import { createContext, useContext, useEffect, useMemo, useState } from 'react'
 import {
   browserPopupRedirectResolver,
   getRedirectResult,
+  GoogleAuthProvider,
+  signInWithCredential,
   onAuthStateChanged,
   signInWithPopup,
   signInWithRedirect,
@@ -9,6 +11,7 @@ import {
 } from 'firebase/auth'
 import { doc, getDoc, serverTimestamp, setDoc } from 'firebase/firestore'
 import { auth, db, googleProvider, isConfigured } from '../lib/firebase'
+import { callNative, isAndroidApp, sendNative } from '../lib/native'
 
 // Exported so tests and the dev preview harness can supply values directly.
 export const AuthContext = createContext(null)
@@ -134,6 +137,18 @@ export function AuthProvider({ children }) {
       clearError: () => setError(null),
       signInWithGoogle: async () => {
         setError(null)
+        // Google refuses its sign-in page inside an app's WebView, so the
+        // Android app signs in with the phone's own Google account picker and
+        // hands over the resulting ID token.
+        if (isAndroidApp) {
+          try {
+            const { idToken } = await callNative('signIn')
+            await signInWithCredential(auth, GoogleAuthProvider.credential(idToken))
+          } catch (e) {
+            if (e.code !== 'cancelled') setError(friendlyError(e))
+          }
+          return
+        }
         try {
           await signInWithPopup(auth, googleProvider, browserPopupRedirectResolver)
         } catch (e) {
@@ -153,6 +168,7 @@ export function AuthProvider({ children }) {
       },
       logOut: () => {
         writeLastUser(null)
+        sendNative('signOut')
         return signOut(auth)
       },
     }),

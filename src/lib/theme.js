@@ -1,4 +1,5 @@
 import { getTheme, setTheme } from './prefs'
+import { sendNative } from './native'
 
 /** What the phone's status bar / browser chrome should be in each mode. These
  *  match --plane, so the system chrome reads as an extension of the page. */
@@ -44,6 +45,8 @@ export function applyThemeColor(pref = getTheme()) {
     document.head.appendChild(meta)
   }
   meta.setAttribute('content', THEME_COLORS[resolved])
+  // The Android app's WebView ignores theme-color; it paints its own bars.
+  sendNative('systemBars', { color: THEME_COLORS[resolved], light: resolved === 'light' })
   return resolved
 }
 

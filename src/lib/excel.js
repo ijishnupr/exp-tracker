@@ -1,6 +1,7 @@
 import writeXlsxFile from 'write-excel-file'
 import { format } from 'date-fns'
 import { buildWorkbook } from './excelSheets'
+import { blobToBase64, callNative, isAndroidApp } from './native'
 
 /**
  * Writes a two-sheet .xlsx (transactions + per-type category summary) and
@@ -19,6 +20,19 @@ export async function exportToExcel(
 
   const { data, sheets, columns } = buildWorkbook(entries, currency, categories)
   const fileName = `transactions-${label}-${format(new Date(), 'yyyy-MM-dd')}.xlsx`
+
+  if (isAndroidApp) {
+    // A WebView cannot download a generated file, so the app saves it through
+    // Android's own "save to" picker.
+    const blob = await writeXlsxFile(data, { sheets, columns, stickyRowsCount: 1 })
+    const { saved } = await callNative('saveFile', {
+      name: fileName,
+      mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      base64: await blobToBase64(blob),
+    })
+    if (!saved) throw new Error('Export cancelled.')
+    return fileName
+  }
 
   await writeXlsxFile(data, { sheets, columns, stickyRowsCount: 1, fileName })
 

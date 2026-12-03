@@ -35,7 +35,11 @@
         var installed = ['standalone', 'fullscreen', 'minimal-ui'].some(function (m) {
           return matchMedia('(display-mode: ' + m + ')').matches
         })
-        if (installed && /Android/i.test(navigator.userAgent)) {
+        // The Android app (apk/) shows the same system splash, and holds it
+        // until the page has painted. Its WebView reports display-mode
+        // 'browser', so it is recognised by its user-agent tag instead.
+        var inApp = /ExpTrackerAndroid\//.test(navigator.userAgent)
+        if ((installed && /Android/i.test(navigator.userAgent)) || inApp) {
           document.documentElement.classList.add('os-splash')
         }
       } catch (e) {}

@@ -1,0 +1,9 @@
+.gradle/
+build/
+local.properties
+.idea/
+*.iml
+# Signing: never commit these. Back them up somewhere safe instead.
+*.jks
+*.keystore
+keystore.properties

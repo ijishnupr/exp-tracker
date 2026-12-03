@@ -9,6 +9,8 @@ import { applyTheme } from '../lib/theme'
 import CategoryManager from '../components/CategoryManager'
 import CsvImport from '../components/CsvImport'
 import SyncPanel from '../components/SyncPanel'
+import SmsSettings from '../components/SmsSettings'
+import AndroidAppDownload from '../components/AndroidAppDownload'
 
 export default function Settings() {
   const { user, logOut } = useAuth()
@@ -81,6 +83,10 @@ export default function Settings() {
       </section>
 
       <SyncPanel />
+
+      <SmsSettings />
+
+      <AndroidAppDownload />
 
       <CategoryManager
         categories={categories}

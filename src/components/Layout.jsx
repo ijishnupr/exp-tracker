@@ -5,6 +5,7 @@ import { useData } from '../context/DataContext'
 import { useSwipeNav } from '../lib/useSwipeNav'
 import OfflineBanner from './OfflineBanner'
 import InstallPrompt from './InstallPrompt'
+import SmsAutoAdd from './SmsAutoAdd'
 
 const TABS = [
   { to: '/', label: 'Dashboard', icon: '◧' },
@@ -108,6 +109,7 @@ export default function Layout() {
       </main>
 
       <InstallPrompt />
+      <SmsAutoAdd />
 
       <nav
         aria-label="Main"

@@ -46,6 +46,9 @@ const toEntry = (d) => {
     type: raw.type === 'income' ? 'income' : 'expense',
     category: raw.category ?? 'other',
     note: raw.note ?? '',
+    // Set on entries read from bank SMS; lets the next SMS from the same
+    // vendor reuse this entry's category.
+    merchant: raw.merchant ?? '',
     // A locally-queued write has no server timestamp yet; fall back to now so
     // the row still sorts and renders while offline.
     date: raw.date?.toDate?.() ?? new Date(),
@@ -468,6 +471,35 @@ export function DataProvider({ children }) {
     [uid, categories.length, bumpRevision],
   )
 
+  /** Entries read from bank SMS by the Android app. Unlike a CSV import these
+   *  arrive a few at a time and often offline, so they are written to the
+   *  local cache and left to sync, like a hand-typed entry. Ids come from the
+   *  message, so the same SMS can never become two entries. */
+  const addSmsEntries = useCallback(
+    async (records) => {
+      if (!uid || !records.length) return 0
+      for (let i = 0; i < records.length; i += BATCH_LIMIT) {
+        const batch = writeBatch(db)
+        for (const r of records.slice(i, i + BATCH_LIMIT)) {
+          batch.set(doc(db, 'users', uid, 'expenses', r.id), {
+            amount: round2(r.amount),
+            type: r.type,
+            category: r.category,
+            note: r.note ?? '',
+            merchant: r.merchant ?? '',
+            date: Timestamp.fromDate(r.date),
+            source: 'sms',
+            createdAt: serverTimestamp(),
+          })
+        }
+        await settleLocally(batch.commit(), reportWriteError)
+      }
+      bumpRevision()
+      return records.length
+    },
+    [uid, reportWriteError, bumpRevision],
+  )
+
   const value = useMemo(
     () => ({
       selectedMonth,
@@ -498,6 +530,7 @@ export function DataProvider({ children }) {
       fetchEntriesBetween,
       revision,
       importEntries,
+      addSmsEntries,
     }),
     [
       selectedMonth,
@@ -527,6 +560,7 @@ export function DataProvider({ children }) {
       fetchEntriesBetween,
       revision,
       importEntries,
+      addSmsEntries,
     ],
   )
 
