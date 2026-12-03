@@ -1,7 +1,15 @@
+import { useCallback, useState } from 'react'
 import { useAuth } from '../context/AuthContext'
+import GoogleButton, { hasGoogleButton } from '../components/GoogleButton'
+import { isAndroidApp } from '../lib/native'
 
 export default function Login() {
-  const { signInWithGoogle, error, clearError } = useAuth()
+  const { signInWithGoogle, signInWithIdToken, error, clearError } = useAuth()
+  // The Android app signs in natively; the web uses Google's own button when
+  // this build has a client id, and Firebase's popup otherwise.
+  const [fallback, setFallback] = useState(isAndroidApp || !hasGoogleButton)
+  const onToken = useCallback((t) => void signInWithIdToken(t), [signInWithIdToken])
+  const onFallback = useCallback(() => setFallback(true), [])
 
   return (
     <div className="flex min-h-screen flex-col items-center justify-center px-6">
@@ -25,6 +33,9 @@ export default function Login() {
           </p>
         )}
 
+        {!fallback && <GoogleButton onToken={onToken} onFallback={onFallback} />}
+
+        {fallback && (
         <button
           type="button"
           onClick={() => {
@@ -36,6 +47,7 @@ export default function Login() {
           <GoogleMark />
           Continue with Google
         </button>
+        )}
 
         <p className="mt-4 text-xs text-muted">
           Signing in needs a connection once. After that the app works offline.

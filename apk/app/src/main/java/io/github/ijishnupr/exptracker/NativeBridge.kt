@@ -151,7 +151,9 @@ class NativeBridge(private val activity: MainActivity) : WebViewCompat.WebMessag
                     fail(id, "Google returned an unexpected credential.")
                 }
             } catch (e: GetCredentialCancellationException) {
-                fail(id, "Cancelled", "cancelled")
+                // Also thrown, after an account is picked, when Google rejects
+                // this build ("[16] Account reauth failed"): pass the text on.
+                fail(id, e.message ?: "Cancelled", "cancelled")
             } catch (e: GetCredentialException) {
                 fail(id, e.message ?: "Google sign-in failed.")
             }

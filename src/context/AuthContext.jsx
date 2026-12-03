@@ -145,7 +145,19 @@ export function AuthProvider({ children }) {
             const { idToken } = await callNative('signIn')
             await signInWithCredential(auth, GoogleAuthProvider.credential(idToken))
           } catch (e) {
-            if (e.code !== 'cancelled') setError(friendlyError(e))
+            // A real cancel says so. Google also reports a rejected app (the
+            // APK's SHA-1 not registered with Firebase) as a cancellation,
+            // after the account was picked, which must not pass silently.
+            if (e.code === 'cancelled' && /cancel/i.test(e.message)) return
+            if (e.code === 'cancelled' || /\[16\]|reauth/i.test(e.message ?? '')) {
+              setError(
+                'Google did not accept this app (' +
+                  e.message +
+                  '). In Firebase › Project settings › your Android app, add the SHA-1 fingerprint from apk/README.md, then try again.',
+              )
+              return
+            }
+            setError(friendlyError(e))
           }
           return
         }
@@ -163,6 +175,18 @@ export function AuthProvider({ children }) {
             return
           }
           if (e.code === 'auth/popup-closed-by-user') return
+          setError(friendlyError(e))
+        }
+      },
+      /** Web sign-in with Google's own button (Login.jsx). Firebase's popup
+       *  and redirect hand their result back through firebaseapp.com, which
+       *  Chrome's storage partitioning breaks for a site on another domain,
+       *  most visibly in the installed web app on Android. */
+      signInWithIdToken: async (idToken) => {
+        setError(null)
+        try {
+          await signInWithCredential(auth, GoogleAuthProvider.credential(idToken))
+        } catch (e) {
           setError(friendlyError(e))
         }
       },
