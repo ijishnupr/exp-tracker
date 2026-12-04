@@ -5,7 +5,6 @@ import { useData } from '../context/DataContext'
 import { callNative, isAndroidApp } from '../lib/native'
 import { formatMoney } from '../lib/money'
 import { resolveCategory } from '../lib/categories'
-import { smsToRecords } from '../lib/smsParse'
 import { markSeen, readSeen } from '../lib/smsSeen'
 
 const RANGES = [
@@ -18,7 +17,7 @@ const RANGES = [
  *  one-off scan of the inbox with a review step before anything is written. */
 export default function SmsSettings() {
   const { user } = useAuth()
-  const { entries, categories, currency, addSmsEntries } = useData()
+  const { categories, currency, addSmsEntries } = useData()
   const [state, setState] = useState(null) // { autoAdd, permission }
   const [busy, setBusy] = useState(null)
   const [status, setStatus] = useState(null)
@@ -63,7 +62,10 @@ export default function SmsSettings() {
       const since = Date.now() - days * 24 * 60 * 60 * 1000
       const { items = [] } = await callNative('smsScanInbox', { since })
       const seen = readSeen(user.uid)
-      const records = smsToRecords(items, categories, entries).filter((r) => !seen.has(r.id))
+      // Already read and categorised by the app, the same way as auto-add.
+      const records = items
+        .map((r) => ({ ...r, date: new Date(r.sentAt) }))
+        .filter((r) => !seen.has(r.id))
       if (!records.length) {
         setStatus({ kind: 'good', text: `No new transactions in the last ${days} days.` })
         return
@@ -116,9 +118,10 @@ export default function SmsSettings() {
         <span>
           <span className="block text-sm text-ink">Add transactions from SMS automatically</span>
           <span className="block text-xs text-muted">
-            Debit and credit messages from your bank become entries, with a category guessed from
-            the merchant. They are added the next time the app is open. OTPs, bills and reminders
-            are ignored. Messages are read on this phone only.
+            Debits become expenses and credits become income, as soon as the SMS arrives, even with
+            the app closed. A vendor you have used before gets the same category as last time;
+            a new one gets a guess. OTPs, bills, reminders and failed payments are ignored.
+            Messages are read on this phone only.
           </span>
         </span>
       </label>

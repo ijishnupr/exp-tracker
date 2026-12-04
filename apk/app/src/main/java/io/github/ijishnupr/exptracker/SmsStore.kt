@@ -6,10 +6,9 @@ import org.json.JSONObject
 import java.util.UUID
 
 /**
- * Bank SMS waiting to be turned into entries by the page, plus the auto-add
- * switch. The page does the real parsing (src/lib/smsParse.js), so it can be
- * improved with a web deploy; this side only keeps obvious non-transactions,
- * such as OTPs and personal messages, out of the queue.
+ * Bank SMS waiting for SmsSyncWorker to turn them into entries, the auto-add
+ * switch, and the ids of entries written in the background (so the page can
+ * tell its inbox scan not to offer them again).
  */
 object SmsStore {
     private const val PREFS = "sms"
@@ -17,17 +16,12 @@ object SmsStore {
     private const val AUTO_ADD = "autoAdd"
     private const val MAX_QUEUED = 300
 
-    private val MONEY = Regex("(?i)(rs\\.?|inr|₹)\\s*[0-9]")
-    private val VERB = Regex("(?i)debit|credit|spent|paid|sent|withdr|received|purchase|deducted|txn|transferred")
-    private val NOISE = Regex("(?i)\\botp\\b|one.time password|verification code")
+    private const val WRITTEN = "written"
 
     /** Banks send from alphanumeric sender ids (VM-HDFCBK); a plain phone
      *  number is a person, never a bank alert. */
     fun looksLikeTransaction(address: String, body: String): Boolean =
-        address.any { it.isLetter() } &&
-            MONEY.containsMatchIn(body) &&
-            VERB.containsMatchIn(body) &&
-            !NOISE.containsMatchIn(body)
+        address.any { it.isLetter() } && SmsParser.parse(body) != null
 
     private fun prefs(ctx: Context) = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
@@ -70,5 +64,20 @@ object SmsStore {
             if (item.optString("qid") !in qids) left.put(item)
         }
         prefs(ctx).edit().putString(QUEUE, left.toString()).commit()
+    }
+
+    @Synchronized
+    fun addWritten(ctx: Context, keys: List<String>) {
+        val all = JSONArray(prefs(ctx).getString(WRITTEN, "[]"))
+        keys.forEach { all.put(it) }
+        prefs(ctx).edit().putString(WRITTEN, all.toString()).commit()
+    }
+
+    /** Ids written in the background since the page last asked. */
+    @Synchronized
+    fun takeWritten(ctx: Context): JSONArray {
+        val all = JSONArray(prefs(ctx).getString(WRITTEN, "[]"))
+        prefs(ctx).edit().remove(WRITTEN).commit()
+        return all
     }
 }

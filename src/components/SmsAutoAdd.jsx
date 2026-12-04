@@ -1,57 +1,61 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useAuth } from '../context/AuthContext'
 import { useData } from '../context/DataContext'
+import { auth, app } from '../lib/firebase'
 import { callNative, isAndroidApp, onNativeEvent } from '../lib/native'
-import { smsToRecords } from '../lib/smsParse'
-import { markSeen, readSeen } from '../lib/smsSeen'
+import { markSeen } from '../lib/smsSeen'
+import { vendorCategories } from '../lib/smsVendors'
 
 /**
- * Android app only. Bank SMS that arrived while auto-add was on wait in the
- * app's queue; this turns them into entries whenever the app is open: on
- * launch, on returning to the app, and the moment a new one arrives.
+ * Android app only. The app adds bank SMS as entries by itself, even when it
+ * is closed (SmsSyncWorker.kt). This keeps it supplied with what it needs to
+ * do that as this user (their session, categories and vendor history) and
+ * shows a note when entries arrive while the app is open.
  */
 export default function SmsAutoAdd() {
   const { user } = useAuth()
-  const { entries, categories, categoriesLoaded, addSmsEntries } = useData()
+  const { entries, categories, categoriesLoaded } = useData()
   const [toast, setToast] = useState(null)
-  const busy = useRef(false)
   const uid = user?.uid
 
-  const pull = useCallback(async () => {
-    if (!isAndroidApp || !uid || !categoriesLoaded || busy.current) return
-    busy.current = true
-    try {
-      const { items = [] } = await callNative('smsPending')
-      if (!items.length) return
-      const seen = readSeen(uid)
-      const records = smsToRecords(items, categories, entries).filter((r) => !seen.has(r.id))
-      if (records.length) {
-        await addSmsEntries(records)
-        markSeen(uid, records.map((r) => r.id))
-        setToast(
-          records.length === 1
-            ? `Added from SMS: ${records[0].note}`
-            : `Added ${records.length} entries from SMS`,
-        )
-      }
-      await callNative('smsAck', { ids: items.map((i) => i.qid) })
-    } catch {
-      // Left in the queue; the next launch or resume tries again.
-    } finally {
-      busy.current = false
-    }
-  }, [uid, entries, categories, categoriesLoaded, addSmsEntries])
-
+  // Hand over a fresh copy whenever the entries or categories change, so a
+  // category the user just corrected is what the next SMS from that vendor
+  // gets. Debounced: a snapshot can arrive several times in a row.
   useEffect(() => {
-    void pull()
-  }, [pull])
+    if (!isAndroidApp || !uid || !categoriesLoaded) return
+    const send = () => {
+      const refreshToken = auth.currentUser?.refreshToken
+      if (!refreshToken) return
+      const live = categories.filter((c) => !c.archived)
+      callNative('smsSync', {
+        config: {
+          apiKey: app.options.apiKey,
+          projectId: app.options.projectId,
+          uid,
+          refreshToken,
+          categories: live.map(({ key, type, label }) => ({ key, type, label })),
+          vendors: vendorCategories(entries, categories),
+        },
+      })
+        .then(({ written = [] }) => written.length && markSeen(uid, written))
+        .catch(() => {})
+    }
+    const t = setTimeout(send, 800)
+    const off = onNativeEvent((event) => event === 'resume' && send())
+    return () => {
+      clearTimeout(t)
+      off()
+    }
+  }, [uid, entries, categories, categoriesLoaded])
 
   useEffect(
     () =>
-      onNativeEvent((event) => {
-        if (event === 'sms' || event === 'resume') void pull()
+      onNativeEvent((event, msg) => {
+        if (event !== 'smsAdded' || !uid) return
+        markSeen(uid, msg.ids ?? [])
+        setToast(msg.count === 1 ? `Added from SMS: ${msg.note}` : `Added ${msg.count} entries from SMS`)
       }),
-    [pull],
+    [uid],
   )
 
   useEffect(() => {

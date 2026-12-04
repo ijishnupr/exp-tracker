@@ -40,6 +40,8 @@ android {
         buildConfigField("String", "APP_ORIGIN", "\"$appOrigin\"")
         // OAuth "Web client" id of the Firebase project, used for native
         // Google sign-in. See apk/README.md.
+        // GitHub repo whose releases carry new APKs (AppUpdater).
+        buildConfigField("String", "UPDATE_REPO", "\"${setting("UPDATE_REPO", "ijishnupr/exp-tracker")}\"")
         buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", "\"${setting("GOOGLE_WEB_CLIENT_ID")}\"")
     }
 
@@ -90,4 +92,7 @@ dependencies {
     implementation("androidx.credentials:credentials:1.3.0")
     implementation("androidx.credentials:credentials-play-services-auth:1.3.0")
     implementation("com.google.android.libraries.identity.googleid:googleid:1.1.1")
+    implementation("androidx.work:work-runtime-ktx:2.9.1")
+
+    testImplementation("junit:junit:4.13.2")
 }

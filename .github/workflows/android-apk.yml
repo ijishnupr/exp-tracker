@@ -49,7 +49,8 @@ jobs:
           if [ -z "$GOOGLE_WEB_CLIENT_ID" ]; then
             echo "::warning::GOOGLE_WEB_CLIENT_ID is not set: the app will build, but Google sign-in will not work."
           fi
-          gradle --no-daemon assembleRelease
+          # The SMS parser tests run first: a broken parser should not ship.
+          gradle --no-daemon testReleaseUnitTest assembleRelease
           cp app/build/outputs/apk/release/app-release.apk ../expense-tracker.apk
 
       - uses: actions/upload-artifact@v4

@@ -93,6 +93,8 @@ class NativeBridge(private val activity: MainActivity) : WebViewCompat.WebMessag
         when (msg.optString("type")) {
             "signIn" -> signIn(id)
             "signOut" -> activity.lifecycleScope.launch {
+                // No more background writes for a signed-out user.
+                SyncConfig.clear(activity)
                 try {
                     credentials.clearCredentialState(ClearCredentialStateRequest())
                 } catch (e: Exception) {
@@ -110,13 +112,21 @@ class NativeBridge(private val activity: MainActivity) : WebViewCompat.WebMessag
                 SmsStore.setAutoAdd(activity, msg.optBoolean("on") && hasSmsPermission())
                 ok(id, smsState())
             }
-            "smsPending" -> ok(id, JSONObject().put("items", SmsStore.pending(activity)))
-            "smsAck" -> {
-                val ids = msg.optJSONArray("ids") ?: JSONArray()
-                SmsStore.ack(activity, (0 until ids.length()).map { ids.getString(it) }.toSet())
-                ok(id, JSONObject())
+            "smsSync" -> {
+                // The page's latest session, categories and vendor history,
+                // for writing entries with the app closed. Then flush anything
+                // waiting, and tell the page what was written meanwhile.
+                msg.optJSONObject("config")?.let { SyncConfig.save(activity, it) }
+                if (SmsStore.pending(activity).length() > 0) SmsSyncWorker.schedule(activity)
+                ok(id, JSONObject().put("written", SmsStore.takeWritten(activity)))
             }
             "smsScanInbox" -> scanInbox(id, msg.optLong("since"))
+            "appInfo" -> ok(
+                id,
+                JSONObject().put("versionCode", BuildConfig.VERSION_CODE).put("versionName", BuildConfig.VERSION_NAME),
+            )
+            "updateCheck" -> updateCheck(id)
+            "updateInstall" -> updateInstall(id, msg.optString("url"))
             "saveFile" -> saveFile(id, msg)
             else -> if (id.isNotEmpty()) fail(id, "Unknown request")
         }
@@ -124,8 +134,8 @@ class NativeBridge(private val activity: MainActivity) : WebViewCompat.WebMessag
 
     /** Tells the page something happened ('sms', 'resume'). Only works once
      *  the page has sent its first message; until then it pulls on load. */
-    fun emit(event: String) {
-        send(JSONObject().put("event", event))
+    fun emit(event: String, extra: JSONObject = JSONObject()) {
+        send(extra.put("event", event))
     }
 
     // --- Google sign-in -----------------------------------------------------
@@ -197,7 +207,12 @@ class NativeBridge(private val activity: MainActivity) : WebViewCompat.WebMessag
         }
     }
 
+    /** Transactions in the inbox since `since`, read exactly as incoming SMS
+     *  are, so a scan and auto-add never disagree. */
     private fun readInbox(since: Long): JSONArray {
+        val cfg = SyncConfig.load(activity)
+        val categories = cfg?.categories ?: emptyList()
+        val vendors = cfg?.vendors ?: emptyMap()
         val out = JSONArray()
         val cols = arrayOf(Telephony.Sms.ADDRESS, Telephony.Sms.BODY, Telephony.Sms.DATE, Telephony.Sms.DATE_SENT)
         activity.contentResolver.query(
@@ -208,12 +223,60 @@ class NativeBridge(private val activity: MainActivity) : WebViewCompat.WebMessag
             while (c.moveToNext() && out.length() < 5000) {
                 val address = c.getString(0) ?: continue
                 val body = c.getString(1) ?: continue
-                if (!SmsStore.looksLikeTransaction(address, body)) continue
+                if (address.none { it.isLetter() }) continue
                 val sent = c.getLong(3).takeIf { it > 0 } ?: c.getLong(2)
-                out.put(JSONObject().put("address", address).put("body", body).put("sentAt", sent))
+                val r = SmsParser.toRecord(address, body, sent, categories, vendors) ?: continue
+                out.put(
+                    JSONObject()
+                        .put("id", r.key).put("amount", r.amount).put("type", r.type)
+                        .put("category", r.category).put("merchant", r.merchant)
+                        .put("note", r.note).put("sentAt", r.sentAt),
+                )
             }
         }
         return out
+    }
+
+    // --- Updates ------------------------------------------------------------
+
+    private fun updateCheck(id: String) {
+        activity.lifecycleScope.launch {
+            try {
+                val latest = withContext(Dispatchers.IO) { AppUpdater.latest() }
+                val result = JSONObject()
+                    .put("current", BuildConfig.VERSION_NAME)
+                    .put("available", latest != null && latest.versionCode > BuildConfig.VERSION_CODE)
+                if (latest != null) result.put("version", latest.versionName).put("url", latest.url)
+                ok(id, result)
+            } catch (e: Exception) {
+                fail(id, "Could not check for updates: ${e.message}")
+            }
+        }
+    }
+
+    private fun updateInstall(id: String, url: String) {
+        if (!url.startsWith("https://github.com/${BuildConfig.UPDATE_REPO}/")) {
+            fail(id, "Not an update from this app's releases.")
+            return
+        }
+        if (!AppUpdater.canInstall(activity)) {
+            AppUpdater.askInstallPermission(activity)
+            ok(id, JSONObject().put("needsPermission", true))
+            return
+        }
+        activity.lifecycleScope.launch {
+            try {
+                val apk = withContext(Dispatchers.IO) {
+                    AppUpdater.download(activity, url) { pct ->
+                        emit("updateProgress", JSONObject().put("pct", pct))
+                    }
+                }
+                AppUpdater.install(activity, apk)
+                ok(id, JSONObject().put("started", true))
+            } catch (e: Exception) {
+                fail(id, "Update failed: ${e.message}")
+            }
+        }
     }
 
     // --- Files --------------------------------------------------------------
